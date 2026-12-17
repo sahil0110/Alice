@@ -112,7 +112,7 @@ private:
     void registerWatcher(const QString &exe, std::function<void(bool)> cb);
     QSystemTrayIcon *trayIcon;
     QPushButton *startupToggleBtn;
-    bool setAutoStartup(bool enabled);   // returns true if schtasks succeeded
+    bool setAutoStartup(bool enabled);   // returns true if startup registration succeeded
     bool isAutoStartupEnabled() const;
     bool isRunningAsAdmin() const;
     void closeEvent(QCloseEvent *event) override;
@@ -138,6 +138,7 @@ private:
     QPointer<QPlainTextEdit> wingetOutput;
     int wingetUpgradeCount = 0;
     void startWingetListing();
+    void startWingetPackageFlow(const QString &query, bool installing);
 
     // Web AI bridge (QtWebEngine)
     AiBridge *aiBridge = nullptr;

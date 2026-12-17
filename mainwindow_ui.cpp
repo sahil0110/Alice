@@ -1090,19 +1090,18 @@ QScrollArea *MainWindow::setupSettingsPage()
     startupToggleBtn->setCursor(Qt::PointingHandCursor);
     startupToggleBtn->setFixedWidth(90);
     connect(startupToggleBtn, &QPushButton::clicked, this, [this]() {
-        // Disable during the blocking schtasks call so the user can't double-click.
+        // Disable while startup registration is changing so the user can't double-click.
         startupToggleBtn->setEnabled(false);
         startupToggleBtn->setText("...");
 
-        const bool wantEnabled = !isAutoStartupEnabled();   // one schtasks /query
+        const bool wantEnabled = !isAutoStartupEnabled();
         const bool ok          = setAutoStartup(wantEnabled);
 
-        // For admin builds setAutoStartup is synchronous — verify reality.
-        // For non-admin (debug) it spawns an elevated process and returns immediately,
-        // so we trust the intent if ShellExecute succeeded (ok == true).
+        // For elevated builds setAutoStartup is synchronous — verify registration.
+        // For non-elevated builds it starts an elevated helper and returns immediately.
         bool actuallyEnabled;
         if (isRunningAsAdmin()) {
-            actuallyEnabled = isAutoStartupEnabled();       // one more schtasks /query
+            actuallyEnabled = isAutoStartupEnabled();
         } else {
             // Elevated helper is still running; optimistically reflect intent.
             // The 500 ms timer in loadSettings will correct the button on next open.
@@ -1124,12 +1123,11 @@ QScrollArea *MainWindow::setupSettingsPage()
             Toast::show(this, "Startup registration failed", Toast::Error);
         } else {
             Toast::show(this,
-                actuallyEnabled ? "Startup task registered (runs at logon)" : "Auto-startup disabled",
+                actuallyEnabled ? "Startup enabled (runs at user logon)" : "Auto-startup disabled",
                 Toast::Success);
         }
     });
-    // Initial state shown as placeholder — loadSettings() queries schtasks asynchronously
-    // (500 ms after startup) and updates this button then.
+    // Initial state is queried asynchronously by loadSettings() shortly after startup.
     startupToggleBtn->setText("...");
     startupToggleBtn->setStyleSheet(
         "QPushButton { color: #9098b0; font-size: 12px; padding: 3px 10px; border: 1px solid #1e2130; border-radius: 4px; }"

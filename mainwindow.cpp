@@ -37,6 +37,8 @@
 #include <QSplitter>
 #include <QComboBox>
 #include <QSpinBox>
+#include <QProgressBar>
+#include <QMessageBox>
 #include <QApplication>
 #include <QSystemTrayIcon>
 #include <QDebug>
@@ -229,28 +231,29 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     gpuAnim->setEasingCurve(QEasingCurve::OutQuart);
 
     loadSettings();   // stores m_savedHudX / m_savedHudY for setupHud to use
+
+    // Install the process watcher before loading profiles and sequences.
+    // Those loaders register their callbacks immediately.
+    centralWatcher = new QTimer(this);
+    connect(centralWatcher, &QTimer::timeout, this, [this]() {
+        if (watcherCallbacks.isEmpty()) {
+            centralWatcher->stop();
+            return;
+        }
+        for (auto it = watcherCallbacks.begin(); it != watcherCallbacks.end(); ++it) {
+            const bool nowRunning = Commands::isProcessRunning(it.key());
+            const bool wasRunning = watcherRunState.value(it.key(), false);
+            if (nowRunning != wasRunning) {
+                watcherRunState[it.key()] = nowRunning;
+                for (auto &cb : it.value()) cb(nowRunning);
+            }
+        }
+    });
+
     loadProfiles();
     loadSequences();
     setupHud();       // positions HUD before show() using saved values — no race
     applyTheme();     // apply theme to stored surfaces after they exist
-
-    centralWatcher = new QTimer(this);
-    connect(centralWatcher, &QTimer::timeout, this, [this]() {
-        if (watcherCallbacks.isEmpty()) {
-            centralWatcher->stop();   // nothing to watch — go fully idle
-            return;
-        }
-        for (auto it = watcherCallbacks.begin(); it != watcherCallbacks.end(); ++it) {
-            bool nowRunning = Commands::isProcessRunning(it.key());
-            bool wasRunning = watcherRunState.value(it.key(), false);
-            if (nowRunning != wasRunning) {
-                watcherRunState[it.key()] = nowRunning;
-                for (auto &cb : it.value())
-                    cb(nowRunning);
-            }
-        }
-    });
-    // Do NOT start the timer here — registerWatcher() starts it on demand.
 
     // ── Shell hook: detect window-flash events (e.g. OW match found) ──────────
     m_shellMsg = RegisterWindowMessage(L"SHELLHOOK");
@@ -687,114 +690,7 @@ void MainWindow::onSendMessage()
             addMessage("Usage: install <app>  e.g. install vlc", "alice");
             return;
         }
-
-        // Runs winget with the resolved package ID and shows a task card
-        auto doInstall = [this](const QString &pkgId, const QString &displayName) {
-            logAppEvent("Install: " + pkgId);
-            addMessage("Installing \"" + displayName + "\"... check Tasks for progress.", "alice");
-            setStatus("working");
-            stack->setCurrentIndex(4);
-
-            QWidget *taskCard = new QWidget();
-            taskCard->setStyleSheet("background: #13161f; border: 1px solid #1e2130; border-radius: 8px;");
-            QHBoxLayout *tcl = new QHBoxLayout(taskCard);
-            tcl->setContentsMargins(14, 10, 14, 10);
-            QLabel *titleLbl  = new QLabel("Installing: " + displayName);
-            titleLbl->setStyleSheet("color: #ffffff; font-size: 13px;");
-            QLabel *statusLbl = new QLabel("● Working");
-            statusLbl->setStyleSheet("color: #f0c040; font-size: 12px;");
-            statusLbl->setAlignment(Qt::AlignRight);
-            tcl->addWidget(titleLbl, 1);
-            tcl->addWidget(statusLbl);
-            tasksContentLayout->insertWidget(qMax(0, tasksContentLayout->count() - 1), taskCard);
-
-            QProcess *proc = new QProcess(this);
-            QPointer<QWidget> cardPtr   = taskCard;
-            QPointer<QLabel>  statusPtr = statusLbl;
-
-            connect(proc, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
-                    this, [this, proc, pkgId, displayName, cardPtr, statusPtr](int code, QProcess::ExitStatus) {
-                const QString out = QString::fromLocal8Bit(proc->readAllStandardOutput()).trimmed();
-                setStatus("ready"); updateStatus();
-                QString msg;
-                if (out.contains("already installed", Qt::CaseInsensitive)) {
-                    msg = displayName + " is already installed.";
-                    if (statusPtr) { statusPtr->setText("Already installed"); statusPtr->setStyleSheet("color:#9098b0;font-size:12px;"); }
-                } else if (code == 0) {
-                    msg = "✓ " + displayName + " installed successfully.";
-                    if (statusPtr) { statusPtr->setText("● Done"); statusPtr->setStyleSheet("color:#50C878;font-size:12px;"); }
-                    logAppEvent("Installed: " + pkgId);
-                } else {
-                    msg = "Could not install \"" + displayName + "\". Package ID: " + pkgId;
-                    if (statusPtr) { statusPtr->setText("● Failed"); statusPtr->setStyleSheet("color:#ff4444;font-size:12px;"); }
-                }
-                addMessage(msg, "alice");
-                if (cardPtr) QTimer::singleShot(5000, cardPtr, &QWidget::deleteLater);
-                proc->deleteLater();
-            });
-            proc->start("winget", {"install", pkgId,
-                "--accept-source-agreements", "--accept-package-agreements",
-                "--silent", "--disable-interactivity"});
-        };
-
-        // Ask AI for the exact winget package ID, then install
-        const QString apiKey = getActiveApiKey();
-        if (!apiKey.isEmpty()) {
-            addMessage("Looking up \"" + appName + "\" on winget...", "alice");
-            setStatus("working");
-            sendToAIWithCallback(
-                "You are a Windows package manager assistant. Reply with ONLY the exact "
-                "winget package ID. If the app is not on winget, reply: NOT_AVAILABLE",
-                "Winget package ID for: " + appName,
-                [this, appName, doInstall](const QString &resp) {
-                    QString pkgId = resp.trimmed().remove('"').remove('`')
-                                        .split('\n').first().trimmed();
-                    if (pkgId.isEmpty() || pkgId.contains("NOT_AVAILABLE", Qt::CaseInsensitive)) {
-                        addMessage("\"" + appName + "\" is not available on winget.", "alice");
-                        setStatus("ready");
-                        return;
-                    }
-                    doInstall(pkgId, appName);
-                });
-        } else {
-            // No API key — run `winget search` to resolve the exact package ID first
-            addMessage("Searching for \"" + appName + "\"...", "alice");
-            setStatus("working");
-            QProcess *searchProc = new QProcess(this);
-            connect(searchProc, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
-                    this, [this, appName, doInstall, searchProc](int, QProcess::ExitStatus) {
-                const QString out = QString::fromLocal8Bit(searchProc->readAllStandardOutput());
-                searchProc->deleteLater();
-
-                // winget search output after the "---" separator:
-                //   Name          Id                  Version   Source
-                //   Mozilla Firefox  Mozilla.Firefox  134.0.1  winget
-                // Columns are separated by 2+ spaces.
-                QString pkgId;
-                bool pastSep = false;
-                static const QRegularExpression colSplit(R"(\s{2,})");
-                for (const QString &raw : out.split('\n')) {
-                    QString line = raw.trimmed();
-                    if (line.startsWith("---")) { pastSep = true; continue; }
-                    if (!pastSep || line.isEmpty()) continue;
-                    QStringList cols = line.split(colSplit, Qt::SkipEmptyParts);
-                    if (cols.size() >= 2) {
-                        pkgId = cols[1].trimmed();
-                        break;
-                    }
-                }
-
-                if (pkgId.isEmpty()) {
-                    addMessage("\"" + appName + "\" was not found on winget.", "alice");
-                    setStatus("ready");
-                    return;
-                }
-                doInstall(pkgId, appName);
-            });
-            searchProc->start("winget", {"search", "--query", appName,
-                                         "--limit", "1",
-                                         "--accept-source-agreements"});
-        }
+        startWingetPackageFlow(appName, true);
         return;
 
     } else if (lower.startsWith("uninstall ") || lower.startsWith("remove ")) {
@@ -805,66 +701,7 @@ void MainWindow::onSendMessage()
             return;
         }
 
-        auto doUninstall = [this](const QString &pkgId, const QString &displayName) {
-            addMessage("Uninstalling \"" + displayName + "\"...", "alice");
-            logAppEvent("Uninstall: " + pkgId);
-            QProcess *proc = new QProcess(this);
-            connect(proc, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
-                    this, [this, proc, pkgId, displayName](int code, QProcess::ExitStatus) {
-                if (code == 0)
-                    addMessage("✓ \"" + displayName + "\" uninstalled.", "alice");
-                else
-                    addMessage("Could not uninstall \"" + displayName + "\". Is it installed?", "alice");
-                logAppEvent("Uninstall exit " + QString::number(code) + ": " + pkgId);
-                proc->deleteLater();
-            });
-            proc->start("winget", {"uninstall", pkgId,
-                "--silent", "--accept-source-agreements", "--disable-interactivity"});
-        };
-
-        const QString apiKey = getActiveApiKey();
-        if (!apiKey.isEmpty()) {
-            addMessage("Looking up \"" + appName + "\"...", "alice");
-            sendToAIWithCallback(
-                "You are a Windows package manager assistant. Reply with ONLY the exact "
-                "winget package ID. If the app is not on winget, reply: NOT_AVAILABLE",
-                "Winget package ID for: " + appName,
-                [this, appName, doUninstall](const QString &resp) {
-                    QString pkgId = resp.trimmed().remove('"').remove('`')
-                                        .split('\n').first().trimmed();
-                    if (pkgId.isEmpty() || pkgId.contains("NOT_AVAILABLE", Qt::CaseInsensitive)) {
-                        addMessage("\"" + appName + "\" was not found on winget.", "alice");
-                        return;
-                    }
-                    doUninstall(pkgId, appName);
-                });
-        } else {
-            // No API key — search winget for the exact package ID first
-            addMessage("Searching for \"" + appName + "\"...", "alice");
-            QProcess *searchProc = new QProcess(this);
-            connect(searchProc, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
-                    this, [this, appName, doUninstall, searchProc](int, QProcess::ExitStatus) {
-                const QString out = QString::fromLocal8Bit(searchProc->readAllStandardOutput());
-                searchProc->deleteLater();
-                QString pkgId;
-                bool pastSep = false;
-                static const QRegularExpression colSplitU(R"(\s{2,})");
-                for (const QString &raw : out.split('\n')) {
-                    QString line = raw.trimmed();
-                    if (line.startsWith("---")) { pastSep = true; continue; }
-                    if (!pastSep || line.isEmpty()) continue;
-                    QStringList cols = line.split(colSplitU, Qt::SkipEmptyParts);
-                    if (cols.size() >= 2) { pkgId = cols[1].trimmed(); break; }
-                }
-                if (pkgId.isEmpty()) {
-                    addMessage("\"" + appName + "\" was not found on winget.", "alice");
-                    return;
-                }
-                doUninstall(pkgId, appName);
-            });
-            searchProc->start("winget", {"search", "--query", appName,
-                                         "--limit", "1", "--accept-source-agreements"});
-        }
+        startWingetPackageFlow(appName, false);
         return;
 
     } else if (aiModeOn && lower.startsWith("run ")) {
@@ -933,6 +770,286 @@ void MainWindow::onSendMessage()
                 addMessage("Unknown command.", "alice");
         }
     }
+}
+
+void MainWindow::startWingetPackageFlow(const QString &query, bool installing)
+{
+    struct Candidate { QString name; QString id; QString version; QString source; };
+
+    auto *card = new QWidget();
+    card->setProperty("activeTask", true);
+    card->setStyleSheet("background:#13161f;border:1px solid #1e2130;border-radius:8px;");
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(8);
+
+    auto *header = new QHBoxLayout();
+    auto *title = new QLabel((installing ? "Install: " : "Uninstall: ") + query);
+    title->setStyleSheet("color:#ffffff;font-size:13px;font-weight:600;");
+    auto *status = new QLabel("Searching Winget…");
+    status->setStyleSheet("color:#f0c040;font-size:12px;");
+    auto *dismiss = new QPushButton("Dismiss");
+    dismiss->setEnabled(false);
+    header->addWidget(title, 1);
+    header->addWidget(status);
+    header->addWidget(dismiss);
+    layout->addLayout(header);
+
+    auto *progress = new QProgressBar();
+    progress->setRange(0, 0); // Winget does not provide a dependable overall percentage.
+    progress->setTextVisible(false);
+    progress->setFixedHeight(7);
+    layout->addWidget(progress);
+
+    auto *phase = new QLabel(installing ? "Searching available packages…" : "Searching installed packages…");
+    phase->setStyleSheet("color:#b8bfd3;font-size:12px;");
+    layout->addWidget(phase);
+
+    auto *candidateBox = new QWidget();
+    auto *candidateLayout = new QVBoxLayout(candidateBox);
+    candidateLayout->setContentsMargins(0, 4, 0, 4);
+    candidateLayout->setSpacing(4);
+    candidateBox->hide();
+    layout->addWidget(candidateBox);
+
+    auto *detailsToggle = new QPushButton("Show Winget details");
+    detailsToggle->setFlat(true);
+    detailsToggle->setStyleSheet("color:#8ea8ff;text-align:left;border:0;");
+    auto *details = new QPlainTextEdit();
+    details->setReadOnly(true);
+    details->setMaximumHeight(180);
+    details->hide();
+    layout->addWidget(detailsToggle);
+    layout->addWidget(details);
+    connect(detailsToggle, &QPushButton::clicked, details, [details, detailsToggle]() {
+        details->setVisible(!details->isVisible());
+        detailsToggle->setText(details->isVisible() ? "Hide Winget details" : "Show Winget details");
+    });
+    connect(dismiss, &QPushButton::clicked, card, &QWidget::deleteLater);
+
+    tasksContentLayout->insertWidget(qMax(0, tasksContentLayout->count() - 1), card);
+    stack->setCurrentIndex(4);
+    updateStatus();
+    addMessage("Searching Winget for \"" + query + "\". The task and any error details are in Tasks.", "alice");
+
+    auto appendChunk = [details](const QByteArray &bytes) {
+        QString text = QString::fromLocal8Bit(bytes);
+        text.remove(QRegularExpression("\\x1B\\[[0-?]*[ -/]*[@-~]"));
+        text.replace('\r', '\n');
+        const QStringList lines = text.split('\n');
+        for (const QString &line : lines) {
+            const QString cleaned = line.trimmed();
+            if (cleaned.isEmpty() || cleaned == "|" || cleaned == "/" || cleaned == "-" || cleaned == "\\")
+                continue;
+            details->appendPlainText(cleaned);
+        }
+    };
+
+    auto *search = new QProcess(this);
+    auto searchStdout = std::make_shared<QByteArray>();
+    search->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(search, &QProcess::readyReadStandardOutput, this, [search, appendChunk, searchStdout]() {
+        const QByteArray bytes = search->readAllStandardOutput();
+        *searchStdout += bytes;
+        appendChunk(bytes);
+    });
+    connect(search, &QProcess::readyReadStandardError, this, [search, appendChunk]() {
+        appendChunk(search->readAllStandardError());
+    });
+    connect(search, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, search, query, installing, card, status, phase, progress, dismiss,
+             candidateBox, candidateLayout, details, appendChunk, searchStdout](int code, QProcess::ExitStatus exitStatus) {
+        const QByteArray out = search->readAllStandardOutput();
+        const QByteArray err = search->readAllStandardError();
+        *searchStdout += out;
+        appendChunk(out);
+        appendChunk(err);
+        search->deleteLater();
+        progress->hide();
+
+        QString output = QString::fromLocal8Bit(*searchStdout);
+        output.remove(QRegularExpression("\\x1B\\[[0-?]*[ -/]*[@-~]"));
+        output.replace('\r', '\n');
+        const QStringList lines = output.split('\n');
+        QList<Candidate> candidates;
+        bool tableStarted = false;
+        int sourceColumn = -1;
+        const QRegularExpression columns(R"(\s{2,})");
+        const QRegularExpression packageIdPattern(R"(\b[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9._-]*)+\b)");
+        for (const QString &raw : lines) {
+            const QString line = raw.trimmed();
+            if (!tableStarted && line.contains("Name", Qt::CaseInsensitive) &&
+                line.contains("Id", Qt::CaseInsensitive)) {
+                const QStringList headers = line.split(columns, Qt::SkipEmptyParts);
+                sourceColumn = headers.indexOf("Source", 0, Qt::CaseInsensitive);
+            }
+            if (line.startsWith("---")) { tableStarted = true; continue; }
+            if (!tableStarted || line.isEmpty()) continue;
+            const QStringList fields = line.split(columns, Qt::SkipEmptyParts);
+            Candidate item;
+            const QRegularExpressionMatch idMatch = packageIdPattern.match(line);
+            if (idMatch.hasMatch()) {
+                // Winget's console table spacing varies by terminal width. The package ID
+                // token is more stable than splitting on visual column padding.
+                item.id = idMatch.captured(0);
+                item.name = line.left(idMatch.capturedStart()).trimmed();
+                const QStringList trailing = line.mid(idMatch.capturedEnd()).trimmed()
+                                                 .split(QRegularExpression(R"(\s+)"), Qt::SkipEmptyParts);
+                item.version = trailing.value(0);
+                if (sourceColumn >= 0) item.source = trailing.value(trailing.size() - 1);
+            } else {
+                if (fields.size() < 2) continue;
+                item.name = fields.value(0).trimmed();
+                item.id = fields.value(1).trimmed();
+                item.version = fields.value(2).trimmed();
+                item.source = sourceColumn >= 0 ? fields.value(sourceColumn).trimmed() : QString();
+            }
+            if (item.name.isEmpty() || item.id.isEmpty() || item.id.compare("Id", Qt::CaseInsensitive) == 0)
+                continue;
+            if (item.id.compare("winget", Qt::CaseInsensitive) == 0 ||
+                item.id.compare("msstore", Qt::CaseInsensitive) == 0)
+                continue;
+            bool duplicate = false;
+            for (const Candidate &existing : candidates)
+                if (existing.id.compare(item.id, Qt::CaseInsensitive) == 0) duplicate = true;
+            if (!duplicate) candidates.append(item);
+        }
+
+        const bool processOk = exitStatus == QProcess::NormalExit && code == 0;
+        if (!processOk || candidates.isEmpty()) {
+            card->setProperty("activeTask", false);
+            status->setText(processOk ? "No matches" : QString("Winget failed (exit %1)").arg(code));
+            status->setStyleSheet("color:#ff7777;font-size:12px;");
+            phase->setText(processOk ? "No package matches were returned." : "Review Winget output below for the error.");
+            details->show();
+            dismiss->setEnabled(true);
+            details->setPlainText(details->toPlainText().trimmed().isEmpty()
+                                      ? (processOk ? "Winget returned no matching packages." : "Winget could not complete the search. Check that WinGet is installed and available on PATH.")
+                                      : details->toPlainText());
+            addMessage(processOk ? "No Winget matches found for \"" + query + "\". See Tasks for details."
+                                 : QString("Winget search failed (exit code %1). See Tasks → Winget details for its output.").arg(code), "alice");
+            updateStatus();
+            return;
+        }
+
+        card->setProperty("activeTask", false);
+        status->setText(QString("%1 match%2").arg(candidates.size()).arg(candidates.size() == 1 ? "" : "es"));
+        status->setStyleSheet("color:#b8bfd3;font-size:12px;");
+        phase->setText("Choose the exact package you want:");
+        candidateBox->show();
+        dismiss->setEnabled(true);
+        for (const Candidate &item : candidates) {
+            QString choiceText = item.name + "  —  " + item.id;
+            if (!item.version.isEmpty()) choiceText += "  —  " + item.version;
+            if (!item.source.isEmpty()) choiceText += "  —  " + item.source;
+            auto *choice = new QPushButton(choiceText);
+            choice->setStyleSheet("color:#e8eaf2;text-align:left;padding:8px;background:#1b2030;border:1px solid #30364a;border-radius:5px;");
+            candidateLayout->addWidget(choice);
+            connect(choice, &QPushButton::clicked, this,
+                    [this, installing, item, card, status, phase, progress, dismiss, candidateLayout, details, appendChunk]() {
+                if (!installing) {
+                    const auto answer = QMessageBox::question(this, "Confirm uninstall",
+                        QString("Uninstall %1 (%2)?").arg(item.name, item.id),
+                        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+                    if (answer != QMessageBox::Yes) return;
+                }
+                for (int i = 0; i < candidateLayout->count(); ++i)
+                    if (auto *button = qobject_cast<QPushButton *>(candidateLayout->itemAt(i)->widget())) button->setEnabled(false);
+                card->setProperty("activeTask", true);
+                updateStatus();
+                status->setText(installing ? "Running Winget…" : "Running Winget…");
+                status->setStyleSheet("color:#f0c040;font-size:12px;");
+                phase->setText((installing ? "Installing " : "Uninstalling ") + item.name + " (" + item.id + ")…");
+                progress->setRange(0, 0);
+                progress->show();
+                dismiss->setEnabled(false);
+                const QString source = item.source.isEmpty() && installing ? QStringLiteral("winget") : item.source;
+                QString commandPreview = QString("\n> %1 %2 --exact")
+                                             .arg(installing ? "winget install --id" : "winget uninstall --id", item.id);
+                if (!source.isEmpty()) commandPreview += " --source " + source;
+                details->appendPlainText(commandPreview);
+                addMessage((installing ? "Installing \"" : "Uninstalling \"") + item.name + " — progress is in Tasks.", "alice");
+                logAppEvent(QString("Winget %1 selected: %2").arg(installing ? "install" : "uninstall", item.id));
+
+                auto *operation = new QProcess(this);
+                operation->setProcessChannelMode(QProcess::SeparateChannels);
+                connect(operation, &QProcess::readyReadStandardOutput, this, [operation, appendChunk, phase]() {
+                    const QByteArray bytes = operation->readAllStandardOutput();
+                    appendChunk(bytes);
+                    const QString text = QString::fromLocal8Bit(bytes);
+                    if (text.contains("download", Qt::CaseInsensitive)) phase->setText("Downloading package…");
+                    else if (text.contains("install", Qt::CaseInsensitive)) phase->setText("Running package installer…");
+                });
+                connect(operation, &QProcess::readyReadStandardError, this, [operation, appendChunk]() {
+                    appendChunk(operation->readAllStandardError());
+                });
+                connect(operation, &QProcess::errorOccurred, this,
+                        [this, operation, card, status, phase, progress, dismiss, details, installing, item](QProcess::ProcessError error) {
+                    if (error != QProcess::FailedToStart) return;
+                    card->setProperty("activeTask", false);
+                    progress->hide();
+                    status->setText("WinGet could not start");
+                    status->setStyleSheet("color:#ff7777;font-size:12px;");
+                    phase->setText("The package operation did not start.");
+                    details->appendPlainText(operation->errorString());
+                    details->show();
+                    dismiss->setEnabled(true);
+                    addMessage("Could not start WinGet " + QString(installing ? "install" : "uninstall")
+                                   + ": " + operation->errorString() + ". See Tasks for details.", "alice");
+                    operation->deleteLater();
+                    updateStatus();
+                });
+                connect(operation, QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished), this,
+                        [this, operation, item, installing, card, status, phase, progress, dismiss, details, appendChunk](int exitCode, QProcess::ExitStatus result) {
+                    const QByteArray out = operation->readAllStandardOutput();
+                    const QByteArray err = operation->readAllStandardError();
+                    appendChunk(out);
+                    appendChunk(err);
+                    operation->deleteLater();
+                    const bool ok = result == QProcess::NormalExit && exitCode == 0;
+                    card->setProperty("activeTask", false);
+                    progress->setRange(0, 1);
+                    progress->setValue(ok ? 1 : 0);
+                    status->setText(ok ? "Completed" : QString("Failed (exit %1)").arg(exitCode));
+                    status->setStyleSheet(ok ? "color:#50C878;font-size:12px;" : "color:#ff7777;font-size:12px;");
+                    phase->setText(ok ? (installing ? item.name + " installed." : item.name + " uninstalled.")
+                                      : "Winget reported a failure. Expand details to see stdout and stderr.");
+                    if (!ok) details->show();
+                    dismiss->setEnabled(true);
+                    addMessage(ok ? (installing ? "✓ " + item.name + " installed successfully." : "✓ " + item.name + " uninstalled successfully.")
+                                  : QString("Winget %1 failed for %2 (exit code %3). See Tasks → Winget details for the full output.")
+                                        .arg(installing ? "install" : "uninstall", item.name).arg(exitCode), "alice");
+                    logAppEvent(QString("Winget %1 exit %2: %3").arg(installing ? "install" : "uninstall").arg(exitCode).arg(item.id));
+                    updateStatus();
+                    if (ok) QTimer::singleShot(4000, card, &QWidget::deleteLater);
+                });
+                QStringList args{installing ? "install" : "uninstall", "--id", item.id, "--exact"};
+                if (!source.isEmpty()) args << "--source" << source;
+                args << "--accept-source-agreements";
+                if (installing) args << "--accept-package-agreements";
+                operation->start("winget", args);
+            });
+        }
+        updateStatus();
+    });
+    connect(search, &QProcess::errorOccurred, this, [this, search, card, status, phase, progress, dismiss, details](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        card->setProperty("activeTask", false);
+        progress->hide();
+        status->setText("WinGet could not start");
+        status->setStyleSheet("color:#ff7777;font-size:12px;");
+        phase->setText("Install or repair the Windows Package Manager, then try again.");
+        details->setPlainText(search->errorString());
+        details->show();
+        dismiss->setEnabled(true);
+        addMessage("Could not start WinGet: " + search->errorString(), "alice");
+        updateStatus();
+    });
+
+    QStringList searchArgs{installing ? "search" : "list", "--query", query,
+                           "--count", "20", "--output-locale", "en-US"};
+    if (installing) searchArgs << "--source" << "winget" << "--accept-source-agreements";
+    search->start("winget", searchArgs);
 }
 
 void MainWindow::onNewSession()
@@ -1040,7 +1157,6 @@ void MainWindow::closeEvent(QCloseEvent *event)
     // X button — minimize to tray
     event->ignore();
     hide();
-    trayIcon->showMessage("Alice", "Alice is running in the background.", QSystemTrayIcon::NoIcon, 2000);
 }
 
 void MainWindow::resizeEvent(QResizeEvent *event)

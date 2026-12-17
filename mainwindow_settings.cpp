@@ -17,9 +17,11 @@
 #include <QDir>
 #include <QDialog>
 #include <QVBoxLayout>
+#include <vector>
 #include "theme.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>     // FOLDERID_Startup, SHGetKnownFolderPath, IShellLinkW
 #include <objbase.h>    // CoInitializeEx, CoCreateInstance, CoUninitialize
@@ -293,6 +295,62 @@ static bool isServiceInstalled()
     return installed;
 }
 
+static QString currentUserSidString()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return {};
+
+    DWORD bytes = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+    if (bytes == 0) {
+        CloseHandle(token);
+        return {};
+    }
+
+    std::vector<BYTE> buffer(bytes);
+    bool ok = GetTokenInformation(token, TokenUser, buffer.data(), bytes, &bytes) != FALSE;
+    CloseHandle(token);
+    if (!ok) return {};
+
+    auto *user = reinterpret_cast<TOKEN_USER *>(buffer.data());
+    LPWSTR sidText = nullptr;
+    if (!ConvertSidToStringSidW(user->User.Sid, &sidText)) return {};
+    QString result = QString::fromWCharArray(sidText);
+    LocalFree(sidText);
+    return result;
+}
+
+static QString configuredServiceUserSid()
+{
+    static const wchar_t *keyPath =
+        L"SYSTEM\\CurrentControlSet\\Services\\AliceLauncherService\\Parameters";
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return {};
+
+    DWORD type = 0;
+    DWORD bytes = 0;
+    LONG result = RegQueryValueExW(key, L"AllowedUserSid", nullptr, &type, nullptr, &bytes);
+    if (result != ERROR_SUCCESS || type != REG_SZ || bytes < sizeof(wchar_t)) {
+        RegCloseKey(key);
+        return {};
+    }
+
+    std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    result = RegQueryValueExW(key, L"AllowedUserSid", nullptr, &type,
+                              reinterpret_cast<BYTE *>(buffer.data()), &bytes);
+    RegCloseKey(key);
+    if (result != ERROR_SUCCESS || type != REG_SZ) return {};
+    return QString::fromWCharArray(buffer.data());
+}
+
+static bool isServiceConfiguredForCurrentUser()
+{
+    const QString currentSid = currentUserSidString();
+    return !currentSid.isEmpty()
+        && configuredServiceUserSid().compare(currentSid, Qt::CaseInsensitive) == 0;
+}
+
 // Creates AliceLoader.lnk in shell:startup pointing at loaderExe.
 static bool createStartupLnk(const QString &loaderExe)
 {
@@ -344,17 +402,18 @@ bool MainWindow::isRunningAsAdmin() const
 bool MainWindow::isAutoStartupEnabled() const
 {
     // Both must be true: AliceLoader.lnk present in shell:startup
-    //                AND AliceLauncherService registered in SCM.
-    return QFile::exists(startupLnkPath()) && isServiceInstalled();
+    //                AND AliceLauncherService is configured for this user SID.
+    return QFile::exists(startupLnkPath()) && isServiceInstalled()
+        && isServiceConfiguredForCurrentUser();
 }
 
 // Runs exePath with a single argument, waits for it to finish, returns exit code.
 // Returns -1 if the process could not be started at all (file not found, etc.).
-static int runProcess(const QString &exePath, const QString &arg)
+static int runProcess(const QString &exePath, const QStringList &args)
 {
     if (!QFile::exists(exePath)) return -1;
     QProcess proc;
-    proc.start(exePath, {arg});
+    proc.start(exePath, args);
     if (!proc.waitForStarted(5000)) return -1;   // failed to launch
     proc.waitForFinished(15000);
     return (proc.exitStatus() == QProcess::NormalExit) ? proc.exitCode() : -1;
@@ -363,33 +422,43 @@ static int runProcess(const QString &exePath, const QString &arg)
 bool MainWindow::setAutoStartup(bool enabled)
 {
     if (enabled) {
-        // ── 1. Install AliceLauncherService if not already present ────────────
-        if (!isServiceInstalled()) {
+        // ── 1. Install/configure the service for this Windows user ────────────
+        const QString userSid = currentUserSidString();
+        if (userSid.isEmpty()) {
+            logAppEvent("Could not determine the current Windows user SID");
+            return false;
+        }
+        if (!isServiceInstalled() || !isServiceConfiguredForCurrentUser()) {
             const QString svc = serviceExePath();
             bool svcOk = false;
 
             if (isRunningAsAdmin()) {
-                // Release builds: already admin — run AliceService.exe --install directly.
-                int code = runProcess(svc, "--install");
+                // Release builds already run elevated; pass the user's SID so
+                // the SYSTEM service can restrict its pipe to this account.
+                int code = runProcess(svc, {"--install-for-user", userSid});
                 svcOk = (code == 0);
                 if (code == -1)
                     logAppEvent("AliceService.exe not found or failed to start: " + svc);
             } else {
-                // Debug builds: elevate AliceService.exe so it can call CreateService.
+                // Debug builds: elevate AliceService.exe to configure the service.
+                const QString parameters = "--install-for-user \"" + userSid + "\"";
                 HINSTANCE r = ShellExecuteW(
                     nullptr, L"runas",
                     reinterpret_cast<const wchar_t *>(
                         QDir::toNativeSeparators(svc).utf16()),
-                    L"--install", nullptr, SW_HIDE);
+                    reinterpret_cast<const wchar_t *>(parameters.utf16()), nullptr, SW_HIDE);
                 svcOk = (reinterpret_cast<INT_PTR>(r) > 32);
-                if (svcOk) Sleep(3000); // wait for elevated process to register the service
+                if (svcOk) {
+                    for (int i = 0; i < 40 && !isServiceConfiguredForCurrentUser(); ++i)
+                        Sleep(250);
+                }
             }
 
-            if (!svcOk) {
+            if (!svcOk || !isServiceConfiguredForCurrentUser()) {
                 logAppEvent("AliceLauncherService install failed");
                 return false;
             }
-            logAppEvent("AliceLauncherService installed");
+            logAppEvent("AliceLauncherService configured for user SID " + userSid);
         }
 
         // ── 2. Guard: AliceLoader.exe must exist next to Alice.exe ────────────
@@ -415,7 +484,7 @@ bool MainWindow::setAutoStartup(bool enabled)
         bool svcOk = false;
 
         if (isRunningAsAdmin()) {
-            int code = runProcess(svc, "--uninstall");
+            int code = runProcess(svc, {"--uninstall"});
             svcOk = (code == 0);
         } else {
             HINSTANCE r = ShellExecuteW(

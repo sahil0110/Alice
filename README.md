@@ -1,42 +1,109 @@
 # Alice
 
-Alice is a Windows desktop task runner built with C++ and Qt6. It runs AI tasks and automation, and it's built for personal use.
+**A Windows desktop assistant built with C++, Qt 6 and CMake.**
+
+Alice brings AI chat, desktop tools, and Windows automation together in one application.
 
 ## Features
 
-- App profiles: save settings for different apps and switch between them.
-- Sequences: chain several actions together and run them in order.
-- Blackout and focus commands: quick commands to hide distractions and focus on one window.
-- System tray: runs in the background and can be opened from the tray icon.
-- Embedded ChatGPT view: chat with ChatGPT inside the app.
-- Auto-start with admin rights: starts on login using a three-part setup (AliceService, AliceLoader, Alice).
+- **AI chat** — Use supported AI services such as ChatGPT, Claude and Gemini through embedded browser sessions.
+- **Chat HUD** — Access a floating chat interface from your desktop.
+- **Application profiles** — Create profiles for different applications and workflows.
+- **Sequences** — Chain actions together and execute them in order.
+- **Match Detect** — Trigger actions based on Windows window-flash events.
+- **Package management** — Search, install, uninstall and update applications using Windows `winget`.
+- **Windows integration** — System tray support, optional startup integration, themes and application settings.
+- **History and logging** — Keep track of sessions, activity and application logs.
+
+## Screenshots
+
+*Screenshots coming soon.*
 
 ## Built with
 
 - C++
-- Qt6 (including QtWebEngine)
+- Qt 6 (including Qt WebEngine)
 - CMake
-- MSVC (Visual Studio compiler)
+- Windows API / Win32
+- MSVC 2022
 
-## Project structure
+## Getting started
 
-- `mainwindow*.cpp`: main UI and feature code
-- `AliceService/`: background service for startup
-- `AliceLoader/`: loads the main app with the right permissions
-- `alice_extension/`: browser extension files
-- `theme.*`, `toast.*`, `spinner.*`: UI helpers
+### Requirements
 
-## Build
+- Windows 10 or Windows 11 (64-bit)
+- Visual Studio 2022 or Visual Studio Build Tools
+- Desktop development with C++ workload and Windows SDK
+- Qt 6 for MSVC 2022 64-bit
+  - Qt Core
+  - Qt Widgets
+  - Qt Network
+  - Qt WebEngineWidgets
+- CMake 3.19 or newer
+- Qt Creator (recommended, but optional)
 
-1. Install Qt6 and Visual Studio with the C++ tools.
-2. Open the project in Qt Creator, or run:
+The project has been developed using Qt 6.11.0 and MSVC 2022 x64.
 
-```
-cmake -B build -S . -G "Visual Studio 17 2022"
+### Build with Qt Creator
+
+1. Install the required Qt version and MSVC components.
+2. Open the repository's root `CMakeLists.txt` in Qt Creator.
+3. Select the Desktop Qt MSVC 2022 64-bit kit.
+4. Configure the project.
+5. Select the **Release** configuration and build.
+
+The root CMake project builds the main application and its startup helper components.
+
+### Build from the command line
+
+Open a Visual Studio 2022 Developer PowerShell in the repository directory:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_PREFIX_PATH="C:/Qt/6.11.0/msvc2022_64"
+
 cmake --build build --config Release
 ```
 
+If Qt is installed somewhere else, change `CMAKE_PREFIX_PATH` to your Qt MSVC installation directory.
+
+## Project structure
+
+| Directory / files | Purpose |
+|---|---|
+| `AliceLoader/` | Windows logon helper |
+| `AliceService/` | Windows startup service |
+| `mainwindow*.cpp` / `.h` | Main application and feature implementations |
+| `webbrowser.cpp` | Embedded browser functionality |
+| `aibridge.cpp` | AI website integration |
+| `commands.cpp` | Commands and package-management functionality |
+| `CMakeLists.txt` | Build configuration |
+| `Alice.manifest*` | Windows application manifest |
+| `Alice.ico` / `Alice.rc` | Application icon and Windows resources |
+
+## Runtime data
+
+Alice stores its application data in the current Windows user's AppData directory.
+
+This includes settings, profiles, sequences, history, logs, sessions and persistent browser data.
+
+This data is separate from the source code and is not included in this repository. Browser data may contain signed-in website sessions, so don't publish your personal AppData folder.
+
+## Notes
+
+- Windows `winget` is required for package-management features.
+- Alice's embedded AI browser sessions do not require a separate Chrome or Opera extension.
+- The startup helper executables are built as part of the project.
+
+## Contributing
+
+Contributions, improvements, bug reports and suggestions are welcome.
+
+Feel free to fork the project, experiment with it, modify it or build on top of it.
 
 ## Author
 
-Jaskaran Singh Ahluwalia ([GitHub](https://github.com/sahil0110))
+**Jaskaran Singh Ahluwalia**
+
+GitHub: [@sahil0110](https://github.com/sahil0110)

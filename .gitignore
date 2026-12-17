@@ -18,24 +18,23 @@ CMakeFiles/
 cmake_install.cmake
 cmake-build-*/
 
-# Qt generated files
+# Qt generated files and local IDE configuration
 moc_*.cpp
 ui_*.h
 qrc_*.cpp
 .qtcreator/
 *.user
 *.pro.user*
-
-# Visual Studio
 .vs/
 *.vcxproj.user
 *.suo
 *.sln.docstates
 
-# AI helper files
+# Private assistant/recovery material
 .claude/
 .agent/
 CLAUDE.md
+alice_recovery_info.txt
 
-# Backups
+# Private source backups
 *_backup.cpp

@@ -78,17 +78,6 @@ QString Commands::parse(const QString &input)
                "A UAC prompt will appear for system folders.";
     }
 
-    if (cmd.startsWith("uninstall ") || cmd.startsWith("remove ")) {
-        QString rest = cmd.startsWith("uninstall ") ? input.mid(10).trimmed()
-                                                     : input.mid(7).trimmed();
-        QStringList apps;
-        for (const QString &a : rest.split(',', Qt::SkipEmptyParts))
-            if (!a.trimmed().isEmpty()) apps << a.trimmed();
-        if (apps.isEmpty()) return "Usage: uninstall <app> [, <app2>, ...]";
-        uninstallApps(apps);
-        return "Uninstalling " + apps.join(", ") + "...";
-    }
-
     return "";
 }
 
@@ -325,38 +314,5 @@ void Commands::cleanTempFiles()
         << QString("Start-Process powershell -Verb RunAs "
                    "-ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \"%1\"'")
                    .arg(nativePath));
-}
-
-void Commands::uninstallApps(const QStringList &appNames)
-{
-    // Launch each uninstall sequentially with a 3-second gap between them.
-    // stdout/stderr are piped to qDebug() so the Logs view receives all output.
-    for (int i = 0; i < appNames.size(); ++i) {
-        const QString name = appNames[i];
-        QTimer::singleShot(i * 3000, [name]() {
-            QProcess *proc = new QProcess();
-            QObject::connect(proc, &QProcess::readyReadStandardOutput, [proc, name]() {
-                const QString out = QString::fromLocal8Bit(
-                    proc->readAllStandardOutput()).trimmed();
-                if (!out.isEmpty())
-                    qDebug().noquote() << "[uninstall" << name << "]" << out;
-            });
-            QObject::connect(proc, &QProcess::readyReadStandardError, [proc, name]() {
-                const QString err = QString::fromLocal8Bit(
-                    proc->readAllStandardError()).trimmed();
-                if (!err.isEmpty())
-                    qDebug().noquote() << "[uninstall" << name << "]" << err;
-            });
-            QObject::connect(proc,
-                QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                proc, &QObject::deleteLater);
-            proc->start("winget", QStringList()
-                << "uninstall"
-                << "--name"                     << name
-                << "--silent"
-                << "--accept-source-agreements"
-                << "--disable-interactivity");
-        });
-    }
 }
 

@@ -28,9 +28,6 @@ public:
     static void setHighestRefreshRate();
     static void setRefreshRate(int hz);
 
-    // package management
-    static void uninstallApps(const QStringList &appNames);
-
     // blackout
     static void runBlackout(const QStringList &exeNames);
 

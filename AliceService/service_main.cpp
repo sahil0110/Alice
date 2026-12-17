@@ -19,8 +19,11 @@
 #include <shellapi.h>   // CommandLineToArgvW
 #include <wtsapi32.h>
 #include <userenv.h>
+#include <sddl.h>
 #include <string>
 #include <cstdio>
+#include <cstring>
+#include <vector>
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -38,13 +41,13 @@ static HANDLE                g_stopEvent    = nullptr;
 
 static void WINAPI ServiceMain(DWORD argc, LPWSTR *argv);
 static void WINAPI ServiceCtrlHandler(DWORD ctrl);
-static void        PipeLoop();
+static void        PipeLoop(const std::wstring &allowedUserSid);
 static bool        LaunchAlice();
 static std::wstring GetLogPath();
 static void        MkPath(const std::wstring &path);
 static void        LogError(const wchar_t *file, int line, const wchar_t *func,
                              const std::wstring &msg);
-static int         InstallService();
+static int         InstallService(const std::wstring &allowedUserSid);
 static int         UninstallService();
 
 // ─── Logging (errors only) ────────────────────────────────────────────────────
@@ -131,6 +134,138 @@ static std::wstring GetExeDir()
     std::wstring p(path);
     size_t slash = p.rfind(L'\\');
     return (slash != std::wstring::npos) ? p.substr(0, slash) : p;
+}
+
+static bool GetCurrentProcessUserSid(std::wstring &sidText)
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+
+    DWORD bytes = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+    if (bytes == 0) {
+        CloseHandle(token);
+        return false;
+    }
+
+    std::vector<BYTE> buffer(bytes);
+    bool ok = GetTokenInformation(token, TokenUser, buffer.data(), bytes, &bytes) != FALSE;
+    CloseHandle(token);
+    if (!ok) return false;
+
+    auto *user = reinterpret_cast<TOKEN_USER *>(buffer.data());
+    LPWSTR text = nullptr;
+    if (!ConvertSidToStringSidW(user->User.Sid, &text)) return false;
+    sidText.assign(text);
+    LocalFree(text);
+    return true;
+}
+
+static bool IsValidSidText(const std::wstring &sidText)
+{
+    PSID sid = nullptr;
+    if (!ConvertStringSidToSidW(sidText.c_str(), &sid)) return false;
+    bool valid = IsValidSid(sid) != FALSE;
+    LocalFree(sid);
+    return valid;
+}
+
+static const wchar_t *SERVICE_PARAMETERS_KEY =
+    L"SYSTEM\\CurrentControlSet\\Services\\AliceLauncherService\\Parameters";
+static const wchar_t *ALLOWED_USER_SID_VALUE = L"AllowedUserSid";
+
+static bool ReadAllowedUserSid(std::wstring &sidText)
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SERVICE_PARAMETERS_KEY, 0,
+                      KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return false;
+
+    DWORD type = 0;
+    DWORD bytes = 0;
+    LONG result = RegQueryValueExW(key, ALLOWED_USER_SID_VALUE, nullptr,
+                                   &type, nullptr, &bytes);
+    if (result != ERROR_SUCCESS || type != REG_SZ || bytes < sizeof(wchar_t)) {
+        RegCloseKey(key);
+        return false;
+    }
+
+    std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    result = RegQueryValueExW(key, ALLOWED_USER_SID_VALUE, nullptr, &type,
+                              reinterpret_cast<BYTE *>(buffer.data()), &bytes);
+    RegCloseKey(key);
+    if (result != ERROR_SUCCESS || type != REG_SZ) return false;
+
+    sidText.assign(buffer.data());
+    return IsValidSidText(sidText);
+}
+
+static LONG WriteAllowedUserSid(const std::wstring &sidText)
+{
+    HKEY key = nullptr;
+    DWORD disposition = 0;
+    LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, SERVICE_PARAMETERS_KEY, 0,
+                                  nullptr, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE,
+                                  nullptr, &key, &disposition);
+    if (result != ERROR_SUCCESS) return result;
+
+    result = RegSetValueExW(key, ALLOWED_USER_SID_VALUE, 0, REG_SZ,
+                            reinterpret_cast<const BYTE *>(sidText.c_str()),
+                            static_cast<DWORD>((sidText.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+    return result;
+}
+
+static bool IsAuthorizedLoaderClient(HANDLE pipe, const std::wstring &allowedUserSid)
+{
+    ULONG clientPid = 0;
+    if (!GetNamedPipeClientProcessId(pipe, &clientPid)) return false;
+
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, clientPid);
+    if (!process) return false;
+
+    std::vector<wchar_t> imagePath(32768, L'\0');
+    DWORD imageChars = static_cast<DWORD>(imagePath.size());
+    bool pathRead = QueryFullProcessImageNameW(process, 0, imagePath.data(), &imageChars) != FALSE;
+    if (!pathRead) {
+        CloseHandle(process);
+        return false;
+    }
+    imagePath.resize(imageChars);
+
+    const std::wstring expectedPath = GetExeDir() + L"\\AliceLoader.exe";
+    bool expectedImage = CompareStringOrdinal(imagePath.data(), static_cast<int>(imagePath.size()),
+                                               expectedPath.c_str(), static_cast<int>(expectedPath.size()),
+                                               TRUE) == CSTR_EQUAL;
+    if (!expectedImage) {
+        CloseHandle(process);
+        return false;
+    }
+
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token)) {
+        CloseHandle(process);
+        return false;
+    }
+    CloseHandle(process);
+
+    DWORD bytes = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+    if (bytes == 0) {
+        CloseHandle(token);
+        return false;
+    }
+    std::vector<BYTE> userBuffer(bytes);
+    bool tokenRead = GetTokenInformation(token, TokenUser, userBuffer.data(), bytes, &bytes) != FALSE;
+    CloseHandle(token);
+    if (!tokenRead) return false;
+
+    PSID expectedSid = nullptr;
+    if (!ConvertStringSidToSidW(allowedUserSid.c_str(), &expectedSid)) return false;
+    auto *clientUser = reinterpret_cast<TOKEN_USER *>(userBuffer.data());
+    bool sidMatches = EqualSid(expectedSid, clientUser->User.Sid) != FALSE;
+    LocalFree(expectedSid);
+    return sidMatches;
 }
 
 // Creates Alice.exe in the active user's interactive session using their
@@ -226,29 +361,34 @@ static void SetStatus(DWORD state, DWORD waitHint = 0)
 // Runs on the ServiceMain thread.
 // Creates a named pipe instance, waits for a client (using overlapped I/O so
 // the stop event can interrupt the wait), reads the command, acts on it, loops.
-static void PipeLoop()
+static void PipeLoop(const std::wstring &allowedUserSid)
 {
     while (WaitForSingleObject(g_stopEvent, 0) != WAIT_OBJECT_0) {
 
-        // Create one pipe instance for the next client.
-        // NULL DACL is required: the service runs as LocalSystem, but the
-        // client (AliceLoader) runs as the interactive user.  Without an
-        // explicit security descriptor the default ACL denies non-admin
-        // processes write access, so AliceLoader gets ERROR_ACCESS_DENIED.
-        SECURITY_DESCRIPTOR sd = {};
-        InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
-        SetSecurityDescriptorDacl(&sd, TRUE, nullptr, FALSE); // nullptr DACL = allow everyone
+        // Grant the client end only to the account that enabled startup.
+        // SYSTEM needs full access to create and service the pipe instance.
+        const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GRGW;;;" + allowedUserSid + L")";
+        PSECURITY_DESCRIPTOR pipeSd = nullptr;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.c_str(), SDDL_REVISION_1, &pipeSd, nullptr)) {
+            LOG_ERR(L"Could not create named-pipe security descriptor (error "
+                    + std::to_wstring(GetLastError()) + L")");
+            Sleep(1000);
+            continue;
+        }
+
         SECURITY_ATTRIBUTES sa = {};
         sa.nLength              = sizeof(sa);
-        sa.lpSecurityDescriptor = &sd;
+        sa.lpSecurityDescriptor = pipeSd;
         sa.bInheritHandle       = FALSE;
 
         HANDLE pipe = CreateNamedPipeW(
             PIPE_NAME,
             PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             PIPE_UNLIMITED_INSTANCES,
             0, 256, 0, &sa);
+        LocalFree(pipeSd);
 
         if (pipe == INVALID_HANDLE_VALUE) {
             LOG_ERR(L"CreateNamedPipe failed (error " + std::to_wstring(GetLastError()) + L")");
@@ -259,6 +399,13 @@ static void PipeLoop()
         // Wait for a client to connect — or for the stop event
         OVERLAPPED ov    = {};
         ov.hEvent        = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!ov.hEvent) {
+            LOG_ERR(L"CreateEvent for pipe connection failed (error "
+                    + std::to_wstring(GetLastError()) + L")");
+            CloseHandle(pipe);
+            Sleep(1000);
+            continue;
+        }
         BOOL connected   = ConnectNamedPipe(pipe, &ov);
         DWORD connectErr = GetLastError();
 
@@ -271,8 +418,11 @@ static void PipeLoop()
                 if (result == WAIT_OBJECT_0) {
                     DWORD transferred = 0;
                     clientReady = GetOverlappedResult(pipe, &ov, &transferred, FALSE) != FALSE;
+                } else if (result == WAIT_OBJECT_0 + 1) {
+                    CancelIoEx(pipe, &ov);
+                    DWORD transferred = 0;
+                    GetOverlappedResult(pipe, &ov, &transferred, TRUE);
                 }
-                // result == WAIT_OBJECT_0 + 1 → stop event; clientReady stays false
             } else if (connectErr == ERROR_PIPE_CONNECTED) {
                 // Client connected before ConnectNamedPipe was called
                 clientReady = true;
@@ -282,11 +432,37 @@ static void PipeLoop()
         }
 
         if (clientReady) {
-            char   buf[32] = {};
-            DWORD  read    = 0;
-            if (ReadFile(pipe, buf, sizeof(buf) - 1, &read, nullptr) && read > 0) {
-                if (strncmp(buf, "launch", 6) == 0)
-                    LaunchAlice();
+            if (!IsAuthorizedLoaderClient(pipe, allowedUserSid)) {
+                LOG_ERR(L"Rejected named-pipe client: client SID or image path did not match AliceLoader");
+            } else {
+                char   buf[32] = {};
+                DWORD  read    = 0;
+                OVERLAPPED readOv = {};
+                readOv.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+                if (!readOv.hEvent) {
+                    LOG_ERR(L"CreateEvent for pipe read failed (error "
+                            + std::to_wstring(GetLastError()) + L")");
+                } else {
+                    BOOL readOk = ReadFile(pipe, buf, sizeof(buf), &read, &readOv);
+                    if (!readOk && GetLastError() == ERROR_IO_PENDING) {
+                        HANDLE waitHandles[] = { readOv.hEvent, g_stopEvent };
+                        DWORD result = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
+                        if (result == WAIT_OBJECT_0) {
+                            readOk = GetOverlappedResult(pipe, &readOv, &read, FALSE);
+                        } else if (result == WAIT_OBJECT_0 + 1) {
+                            CancelIoEx(pipe, &readOv);
+                            GetOverlappedResult(pipe, &readOv, &read, TRUE);
+                            readOk = FALSE;
+                        }
+                    }
+
+                    if (readOk && read == 6 && std::memcmp(buf, "launch", 6) == 0) {
+                        LaunchAlice();
+                    } else if (WaitForSingleObject(g_stopEvent, 0) != WAIT_OBJECT_0) {
+                        LOG_ERR(L"Rejected invalid or unreadable named-pipe command");
+                    }
+                    CloseHandle(readOv.hEvent);
+                }
             }
         }
 
@@ -335,8 +511,15 @@ static void WINAPI ServiceMain(DWORD /*argc*/, LPWSTR * /*argv*/)
 
     SetStatus(SERVICE_RUNNING);
 
-    // Run the pipe listener — blocks until stop event is signaled
-    PipeLoop();
+    // The service must fail closed if no authorized user SID was recorded
+    // when startup was enabled. Re-enabling startup from Alice writes it.
+    std::wstring allowedUserSid;
+    if (ReadAllowedUserSid(allowedUserSid)) {
+        PipeLoop(allowedUserSid);
+    } else {
+        LOG_ERR(L"AllowedUserSid is missing or invalid; named pipe is disabled");
+        WaitForSingleObject(g_stopEvent, INFINITE);
+    }
 
     CloseHandle(g_stopEvent);
     g_stopEvent = nullptr;
@@ -346,12 +529,17 @@ static void WINAPI ServiceMain(DWORD /*argc*/, LPWSTR * /*argv*/)
 
 // ─── Install / Uninstall ──────────────────────────────────────────────────────
 
-static int InstallService()
+static int InstallService(const std::wstring &allowedUserSid)
 {
-    wchar_t exePath[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (!IsValidSidText(allowedUserSid)) return ERROR_INVALID_SID;
 
-    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);
+    wchar_t exePath[MAX_PATH] = {};
+    DWORD pathLength = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (pathLength == 0 || pathLength >= MAX_PATH) return ERROR_INSUFFICIENT_BUFFER;
+    const std::wstring binaryPath = std::wstring(L"\"") + exePath + L"\"";
+
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr,
+                                   SC_MANAGER_CREATE_SERVICE | SC_MANAGER_CONNECT);
     if (!scm) return static_cast<int>(GetLastError());
 
     SC_HANDLE svc = CreateServiceW(
@@ -362,19 +550,94 @@ static int InstallService()
         SERVICE_WIN32_OWN_PROCESS,
         SERVICE_AUTO_START,         // start automatically at boot
         SERVICE_ERROR_NORMAL,
-        exePath,
+        binaryPath.c_str(),
         nullptr, nullptr, nullptr,  // load group, tag, dependencies
         nullptr, nullptr);          // account (LocalSystem), password
 
+    bool created = svc != nullptr;
     if (!svc) {
         DWORD err = GetLastError();
+        if (err != ERROR_SERVICE_EXISTS) {
+            CloseServiceHandle(scm);
+            return static_cast<int>(err);
+        }
+        svc = OpenServiceW(scm, SERVICE_NAME,
+                           SERVICE_QUERY_STATUS | SERVICE_STOP | SERVICE_START);
+        if (!svc) {
+            err = GetLastError();
+            CloseServiceHandle(scm);
+            return static_cast<int>(err);
+        }
+    }
+
+    std::wstring existingSid;
+    bool sameUser = !created && ReadAllowedUserSid(existingSid)
+                 && CompareStringOrdinal(existingSid.c_str(), -1,
+                                         allowedUserSid.c_str(), -1, TRUE) == CSTR_EQUAL;
+    SERVICE_STATUS status = {};
+    if (!QueryServiceStatus(svc, &status)) {
+        DWORD err = GetLastError();
+        CloseServiceHandle(svc);
         CloseServiceHandle(scm);
-        if (err == ERROR_SERVICE_EXISTS) return 0; // idempotent
         return static_cast<int>(err);
     }
 
-    // Start the service immediately so it's ready without a reboot
-    StartServiceW(svc, 0, nullptr);
+    if (!sameUser && status.dwCurrentState != SERVICE_STOPPED) {
+        for (int i = 0; i < 40
+             && (status.dwCurrentState == SERVICE_START_PENDING
+                 || status.dwCurrentState == SERVICE_STOP_PENDING); ++i) {
+            Sleep(250);
+            if (!QueryServiceStatus(svc, &status)) {
+                DWORD err = GetLastError();
+                CloseServiceHandle(svc);
+                CloseServiceHandle(scm);
+                return static_cast<int>(err);
+            }
+        }
+
+        if (status.dwCurrentState != SERVICE_STOPPED) {
+            if (!ControlService(svc, SERVICE_CONTROL_STOP, &status)) {
+                DWORD err = GetLastError();
+                CloseServiceHandle(svc);
+                CloseServiceHandle(scm);
+                return static_cast<int>(err);
+            }
+
+            bool stopped = false;
+            for (int i = 0; i < 40; ++i) {
+                if (!QueryServiceStatus(svc, &status)) break;
+                if (status.dwCurrentState == SERVICE_STOPPED) {
+                    stopped = true;
+                    break;
+                }
+                Sleep(250);
+            }
+            if (!stopped) {
+                CloseServiceHandle(svc);
+                CloseServiceHandle(scm);
+                return ERROR_SERVICE_REQUEST_TIMEOUT;
+            }
+        }
+    }
+
+    if (!sameUser) {
+        LONG result = WriteAllowedUserSid(allowedUserSid);
+        if (result != ERROR_SUCCESS) {
+            CloseServiceHandle(svc);
+            CloseServiceHandle(scm);
+            return static_cast<int>(result);
+        }
+    }
+
+    // Start the service immediately so the secured pipe is ready for AliceLoader.
+    if (status.dwCurrentState != SERVICE_RUNNING && !StartServiceW(svc, 0, nullptr)) {
+        DWORD err = GetLastError();
+        if (err != ERROR_SERVICE_ALREADY_RUNNING) {
+            CloseServiceHandle(svc);
+            CloseServiceHandle(scm);
+            return static_cast<int>(err);
+        }
+    }
 
     CloseServiceHandle(svc);
     CloseServiceHandle(scm);
@@ -419,9 +682,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
     int     argc  = 0;
     LPWSTR *argv  = CommandLineToArgvW(GetCommandLineW(), &argc);
 
-    if (argc >= 2 && _wcsicmp(argv[1], L"--install") == 0) {
+    if (argc >= 3 && _wcsicmp(argv[1], L"--install-for-user") == 0) {
+        std::wstring sid(argv[2]);
         LocalFree(argv);
-        return InstallService();
+        return InstallService(sid);
+    }
+    if (argc >= 2 && _wcsicmp(argv[1], L"--install") == 0) {
+        std::wstring sid;
+        bool haveSid = GetCurrentProcessUserSid(sid);
+        LocalFree(argv);
+        return haveSid ? InstallService(sid) : ERROR_ACCESS_DENIED;
     }
     if (argc >= 2 && _wcsicmp(argv[1], L"--uninstall") == 0) {
         LocalFree(argv);

@@ -11,6 +11,7 @@
 #include <QStackedWidget>
 #include <QScrollBar>
 #include <QRegularExpression>
+#include <QStringList>
 
 // Low-level writer — receives a pre-formatted line from aliceMessageHandler.
 // Do NOT call this directly; use the logAppEvent() macro instead.
@@ -70,10 +71,19 @@ void MainWindow::refreshAppLogs()
         R"(\[(\d{2}:\d{2}:\d{2}\.\d{3})\] \[([DIWCF])\] (\S+:\d+) \(([^)]*)\) (.*))");
 
     QTextStream in(&f);
-    QString html = "<div style='font-family:\"Consolas\",monospace; font-size:12px; line-height:1.7;'>";
+    QStringList logLines = in.readAll().split('\n');
+    if (!logLines.isEmpty() && logLines.last().isEmpty()) logLines.removeLast();
+    constexpr int MAX_VISIBLE_LOG_LINES = 2000;
+    const int omittedLineCount = qMax(0, logLines.size() - MAX_VISIBLE_LOG_LINES);
+    if (omittedLineCount > 0) logLines = logLines.mid(omittedLineCount);
 
-    while (!in.atEnd()) {
-        QString line = in.readLine();
+    QString html = "<div style='font-family:\"Consolas\",monospace; font-size:12px; line-height:1.7;'>";
+    if (omittedLineCount > 0) {
+        html += QString("<div style='color:#7b8cde; padding:4px 0 10px 0;'>Showing the latest %1 log lines. %2 older lines remain in the log file.</div>")
+                    .arg(MAX_VISIBLE_LOG_LINES).arg(omittedLineCount);
+    }
+
+    for (const QString &line : logLines) {
 
         // \u2500\u2500 Session / Loader dividers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
         if (line.contains("\u2500\u2500 Session Start \u2500\u2500")) {

@@ -29,9 +29,13 @@ qt_add_executable(Alice
     mainwindow_ui.cpp
     mainwindow_ai.cpp
     mainwindow_settings.cpp
+    # Active history/log/data implementation. Do not add mainwindow_data.cpp:
+    # it is a legacy duplicate implementation and is not part of the target.
     mainwindow_history.cpp
     mainwindow_tasks.cpp
     mainwindow_profiles.cpp
+    # Active sequences/automation implementation. Do not add
+    # mainwindow_automation.cpp: it contains an older duplicate implementation.
     mainwindow_sequences.cpp
     bubbleedit.h
     commands.cpp
