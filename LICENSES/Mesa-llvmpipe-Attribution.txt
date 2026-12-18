@@ -1,0 +1,15 @@
+Mesa llvmpipe software renderer
+
+Qt documents the Windows binary opengl32sw.dll as containing Mesa llvmpipe.
+
+Copyright (C) 1999-2007 Brian Paul.
+
+Copyright (c) 2013-2016 The Khronos Group Inc.
+
+C11 <threads.h> emulation library:
+(C) Copyright yohhoy 2012.
+Distributed under the Boost Software License, Version 1.0.
+
+The applicable MIT and Boost Software License 1.0 texts are in this directory.
+Qt's attribution page is:
+https://doc.qt.io/qt-6/qt-attribution-llvmpipe.html

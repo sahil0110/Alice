@@ -1,0 +1,10 @@
+Microsoft Direct3D Compiler redistribution notice
+
+The Windows deployment may include Microsoft's app-local D3Dcompiler_47.dll.
+Microsoft documents the D3DCompiler redistributable DLL as available in the
+Windows SDK and permits distribution side-by-side with an application. Keep
+the DLL beside the application; do not copy it into a Windows system directory.
+
+The DLL remains subject to the applicable Microsoft Windows SDK license terms.
+This notice does not grant rights beyond those terms. See Microsoft's guidance:
+https://learn.microsoft.com/en-us/windows/win32/directx-sdk--august-2009-

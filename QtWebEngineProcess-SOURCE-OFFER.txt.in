@@ -1,0 +1,24 @@
+IMPORTANT SOURCE CODE OFFER - QtWebEngineProcess.exe
+
+This Alice release includes QtWebEngineProcess.exe, which the Qt SBOM makes
+available under Qt commercial terms or GPL-3.0-only together with the Qt GPL
+Exception 1.0. The corresponding Qt WebEngine @ALICE_QT_WEBENGINE_VERSION@
+source, including its Qt-specific process code and Chromium-derived source, is
+available from the official Qt archive:
+
+@ALICE_QT_WEBENGINE_SOURCE_URL@
+
+The complete corresponding Qt @ALICE_QT_VERSION@ source collection is available
+from:
+https://download.qt.io/archive/qt/@ALICE_QT_VERSION_MAJOR@.@ALICE_QT_VERSION_MINOR@/@ALICE_QT_VERSION@/single/qt-everywhere-src-@ALICE_QT_VERSION@.tar.xz
+
+These sources are offered to every recipient of QtWebEngineProcess.exe under
+the applicable licenses, including the Qt GPL Exception 1.0. The bundled Qt
+WebEngine and Chromium SBOM documents in licenses/sbom identify component
+revisions and license metadata. Any modifications to QtWebEngineProcess or its
+Qt-specific source for a release must be included in the corresponding source
+offer.
+
+This offer accompanies the executable in the release package. Qt source
+archives are published at download.qt.io; preserve access to the matching
+version while distributing this release.

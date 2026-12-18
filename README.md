@@ -68,6 +68,19 @@ cmake --build build --config Release
 
 If Qt is installed somewhere else, change `CMAKE_PREFIX_PATH` to your Qt MSVC installation directory.
 
+### Stage a portable Release ZIP
+
+After building Release, run the CMake install step to create a complete staging directory. This runs Qt's generated deployment script and includes the launch helpers, Qt runtime files, WebEngine resources, third-party notices, GNU license texts, selected Qt SBOMs including SVG and translations, and a SHA-256 manifest. The package includes the Qt GPL Exception text and a prominent QtWebEngineProcess source offer.
+
+```powershell
+cmake --install build --config Release --prefix "$PWD\stage"
+Compress-Archive -Path "$PWD\stage\bin\*" -DestinationPath "$PWD\Alice-Release.zip"
+```
+
+The staging and verification steps are automated by `deploy_release.ps1`: it defaults to the `build` directory configured above (or a single `Desktop_Qt_*Release` kit build under `build`), stages into `build\Alice-Release-Staging-<timestamp>`, refuses to overwrite an existing stage, and verifies the required licensing files and SBOMs before you create the ZIP.
+
+The ZIP contains the staged application files at its root. Before publishing, check `stage\bin\licenses\`, `stage\bin\THIRD_PARTY_NOTICES.md`, `stage\bin\QtWebEngineProcess-SOURCE-OFFER.txt`, and `stage\bin\SHA256SUMS.txt`. The manifest excludes itself and is not a digital signature. The exact Qt runtime files depend on the selected Qt kit and deployment output.
+
 ## Project structure
 
 | Directory / files | Purpose |

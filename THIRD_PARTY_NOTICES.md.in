@@ -1,0 +1,71 @@
+# Alice — third-party notices
+
+Alice is licensed under the MIT License; see `LICENSE` in this package for its terms.
+
+This release also includes dynamically linked Qt libraries and Qt WebEngine. Qt is a separate work and is not covered by Alice's MIT license. Alice uses Qt Core (also used by AliceLoader), Qt Widgets, Qt Network, Qt WebEngineWidgets, and Qt WebEngine Core. AliceService is a Win32 executable and does not link Qt. The release uses Qt Framework **@ALICE_QT_VERSION@** and Qt WebEngine **@ALICE_QT_WEBENGINE_VERSION@** as selected by the build environment.
+
+## Qt licensing and source
+
+The Qt Toolkit is Copyright (C) 2018 The Qt Company Ltd. and other contributors. Qt and Chromium retain their respective copyrights; the packaged Qt SBOM files contain component attribution and license metadata for this kit.
+
+The selected Qt license terms depend on the Qt distribution used for the build. Qt's SBOMs list the licensing options for the shipped modules; the open-source Qt modules are available under LGPL/GPL terms, including LGPL v3. Copies of the GNU LGPL 3.0, GNU GPL 3.0, GNU LGPL 2.1, and GNU GPL 2.0 texts are included in `licenses/`. Qt WebEngine contains Qt-developed code and Chromium-derived third-party code. The bundled Qt WebEngine and Chromium SBOM documents enumerate the licences of the Chromium components actually shipped (for example BSD-3-Clause, MIT, Apache-2.0 and — for the FFmpeg component — LGPL 2.1+; see "Chromium third-party components" below). Qt's Qt WebEngine licensing documentation states that any GPL-licensed Chromium code is used only to access Linux system resources and that the Qt WebEngine libraries and plugins do not link to or distribute GPL binary code; that note covers GPL-licensed components only. The same documentation separately identifies LGPL 2.1 as the most restrictive licence among the listed Chromium third-party components.
+
+- Qt LGPL v3 text and guidance: <https://doc.qt.io/qt-@ALICE_QT_VERSION_MAJOR@.@ALICE_QT_VERSION_MINOR@/lgpl.html>
+- Qt WebEngine licensing and third-party acknowledgements: <https://doc.qt.io/qt-@ALICE_QT_VERSION_MAJOR@.@ALICE_QT_VERSION_MINOR@/qtwebengine-licensing.html>
+- Qt source code for this release: <https://download.qt.io/archive/qt/@ALICE_QT_VERSION_MAJOR@.@ALICE_QT_VERSION_MINOR@/@ALICE_QT_VERSION@/single/qt-everywhere-src-@ALICE_QT_VERSION@.tar.xz>
+- Qt WebEngine source for this release (includes its Chromium-based source tree): <@ALICE_QT_WEBENGINE_SOURCE_URL@>
+- Qt release source archive index (including archive checksums): <https://download.qt.io/archive/qt/@ALICE_QT_VERSION_MAJOR@.@ALICE_QT_VERSION_MINOR@/@ALICE_QT_VERSION@/single/>
+
+The linked Qt WebEngine source archive provides the Qt WebEngine source distribution, including the Chromium-based source tree; the complete Qt source archive covers the Qt framework. The Qt documentation links above identify licensing terms and third-party components. Use the exact source archives matching the version shown above. Qt source is published by The Qt Group. Alice source code: <https://github.com/sahil0110/Alice>.
+
+## Chromium third-party components (including FFmpeg, LGPL 2.1+)
+
+The distributed `Qt6WebEngineCore.dll` (built by Qt, unmodified, from the official Qt WebEngine @ALICE_QT_VERSION_MAJOR@.@ALICE_QT_VERSION_MINOR@ binaries) statically incorporates FFmpeg: the FFmpeg fork bundled with Chromium at `src/3rdparty/chromium/third_party/ffmpeg` in the Qt WebEngine source tree. That tree is pinned by the archive's own `DEPS` file to revision `d2d06b12c22d27af58114e779270521074ff1f85`, its `RELEASE` file reads `7.1.git`, and the `chrome/VERSION` file of the bundled Chromium tree reads `140.0.7339.225` — the same version string embedded in the distributed `Qt6WebEngineCore.dll`.
+
+Most files of this FFmpeg tree are licensed under the GNU Lesser General Public License v2.1 or later (the tree carries `COPYING.LGPLv2.1`); some files carry MIT/X11/BSD-style licences. The GPL-only, "nonfree" and version-3 components of FFmpeg are disabled in the Chromium build configuration. The GNU LGPL 2.1 text is included in `licenses/LGPL-2.1.txt`. The Qt SBOM bundled with this release contains an FFmpeg configure-flag string referencing FFmpeg n7.1.3. That string does not identify the FFmpeg revision pinned by Chromium's DEPS file (identified above).
+
+Metadata note: the source archive's own `CHROMIUM_VERSION` metadata file says "Based on Chromium version: 140.0.7339.264" (the fork's branch base, with security patches backported), while the `chrome/VERSION` file inside the bundled tree reads `140.0.7339.225`. It is `chrome/VERSION` that corresponds to the binaries Qt ships; the discrepancy is between two metadata figures in Qt's archive, not between source and binaries.
+
+Source access (GNU LGPL 2.1, Section 6): recipients keep the rights to modify this FFmpeg and to rebuild the Qt WebEngine libraries from source. In accordance with Section 6(d) of the GNU LGPL 2.1, the complete corresponding machine-readable source code — the official Qt WebEngine @ALICE_QT_VERSION@ source archive, which contains the FFmpeg tree identified above and the complete Chromium tree — is provided as a separate asset on the same GitHub release as the Alice application package, so that the source can be obtained from the same place as the binaries:
+
+Release asset (same place as the Alice package):
+`qtwebengine-everywhere-src-@ALICE_QT_VERSION@.tar.xz`
+SHA-256: `63b921c8b2dd59152ced9a796676010166df044588ee00ef9429dc2fd2146736`
+
+Official Qt publication of the identical archive:
+https://download.qt.io/official_releases/qt/@ALICE_QT_VERSION_MAJOR@.@ALICE_QT_VERSION_MINOR@/@ALICE_QT_VERSION@/submodules/qtwebengine-everywhere-src-@ALICE_QT_VERSION@.tar.xz
+
+The archive is the unmodified official Qt file. Building it additionally requires a development toolchain (compiler and build tools) and Qt's documented WebEngine build instructions; the archive alone is not a self-contained build environment.
+
+## Qt GPL Exception and QtWebEngineProcess
+
+Qt's GPL Exception 1.0 text is included at licenses/Qt-GPL-Exception-1.0.txt. The package places QtWebEngineProcess-SOURCE-OFFER.txt beside the executable as the prominent source offer for QtWebEngineProcess. It links to the matching Qt WebEngine source archive and the complete Qt source collection. The source archive includes Qt WebEngine's Chromium-based source tree; the bundled Qt WebEngine and Chromium SBOMs list component revisions and license metadata. If QtWebEngineProcess or Qt WebEngine source is modified for a release, the corresponding modified source must also be made available. According to the Qt SBOM, the Qt libraries Alice links are available under the LGPL-3.0-only option (see the shared-library replacement section below), while QtWebEngineProcess is available under Qt commercial terms or GPL-3.0-only WITH the Qt GPL Exception 1.0 and has no LGPL option; the exception text is included because the SBOM declares it for that component. The exception is not relied upon for the other Qt WebEngine runtime DLLs, which are covered by the LGPL-3.0-only option.
+
+Official exception text: https://doc.qt.io/qt-6/qt-gpl-exception-1-0.html
+
+## Mesa llvmpipe software renderer
+
+The Windows Qt deployment can include opengl32sw.dll, which Qt identifies as Mesa llvmpipe. Copyright and attribution notices for Brian Paul, Khronos Group, and the yohhoy C11 threads emulation are included in licenses/Mesa-llvmpipe-Attribution.txt. The corresponding MIT and Boost Software License 1.0 texts are included in licenses/.
+
+## ICU and the Windows-provided icuuc.dll
+
+Alice does not bundle or redistribute icuuc.dll. Qt6Core.dll imports icuuc.dll at runtime, but that DLL is part of Windows: Windows has shipped its ICU implementation since version 1703, and Qt @ALICE_QT_VERSION_MAJOR@.@ALICE_QT_VERSION_MINOR@ supports Windows 10 version 1809 and later and Windows 11, so the OS-provided icuuc.dll satisfies the import. Microsoft's guidance is that Windows system DLLs generally should not be redistributed because they are part of the operating system; an earlier local staging copy was found byte-identical (SHA-256 59d134ddc15ae0594f0a328979f8201662fc82634ddb7c537b156e7cf871f5eb, file version 72.1.0.4, "ICU Common Forwarder DLL", Microsoft-signed) to the Windows system copy, confirming such copies are manual copies of the OS file rather than Qt-kit components. The Qt 6.11.0 Windows kit does not bundle icuuc.dll, windeployqt does not deploy it, and the release process rejects a package that accidentally contains it.
+
+This OS-supplied forwarder DLL is distinct from the ICU implementation and data that Chromium embeds inside the Qt WebEngine binaries; the bundled Chromium SBOM embeds the full ICU License and Unicode License V3 texts for the ICU components it lists. Separately, the qtbase SBOM records Qt Core's ICU-based locale and time-zone code and its use of Unicode (UCD) character data under Unicode terms (Copyright Unicode, Inc.); ICU itself is distributed under the ICU License (an MIT-style license) and Unicode data files under the Unicode License Agreement.
+
+## Microsoft D3Dcompiler_47.dll
+
+Qt deployment can include Microsoft's app-local D3Dcompiler_47.dll. Microsoft's Windows SDK guidance permits distributing this redistributable DLL side-by-side with an application; keep it next to the application and do not place it in a Windows system directory. The applicable Microsoft SDK terms and guidance are identified in licenses/Microsoft-D3DCompiler-Redistribution.txt.
+
+## SHA-256 manifest
+
+SHA256SUMS.txt is generated after deployment and covers every file in the application folder except itself. It detects file changes but is not a digital signature.
+## Shared-library replacement
+
+Alice is built against Qt shared libraries and its deployment packages those runtime libraries alongside the executable. The LGPL shared-library option requires the combined work to operate with a modified, interface-compatible library and must not prohibit reverse engineering for debugging such modifications. Users can replace the corresponding Qt shared libraries with compatible modified versions; a matching Qt set may also require replacing plugins and Qt WebEngine runtime files. Replacing only one incompatible DLL can make Alice fail to start.
+
+## Scope of this notice
+
+The exact DLLs, plugins, WebEngine helper/resources, and optional runtime files in a release depend on the Qt kit and the output of Qt's deployment tooling. This notice records the Qt version selected at build time. CMake copies the applicable module SBOM documents from that Qt kit into `licenses/sbom/` and includes the GNU license texts in `licenses/`. Review the deployed file list against the kit SBOM and deployment output when producing each release; the public source repository does not contain a release ZIP or a deployed-file manifest.
+
+The Qt source archive URL is provided for the corresponding Qt release. No Qt library modifications are recorded in this repository; the actual prebuilt Qt binaries used for a release must be checked against the build machine's Qt kit and any local patches before asserting that they are unmodified.

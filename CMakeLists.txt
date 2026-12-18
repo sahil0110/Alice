@@ -87,6 +87,63 @@ qt_generate_deploy_app_script(
 )
 install(SCRIPT ${deploy_script})
 
+# Include license notices, GNU license texts, and the selected Qt kit's SBOMs in every
+# staged release. Qt6Core_DIR is <Qt-prefix>/lib/cmake/Qt6Core.
+set(ALICE_QT_VERSION "${Qt6Core_VERSION}")
+set(ALICE_QT_VERSION_MAJOR "${Qt6Core_VERSION_MAJOR}")
+set(ALICE_QT_VERSION_MINOR "${Qt6Core_VERSION_MINOR}")
+set(ALICE_QT_WEBENGINE_VERSION "${Qt6WebEngineCore_VERSION}")
+set(ALICE_QT_WEBENGINE_VERSION_MAJOR "${Qt6WebEngineCore_VERSION_MAJOR}")
+set(ALICE_QT_WEBENGINE_VERSION_MINOR "${Qt6WebEngineCore_VERSION_MINOR}")
+if(Qt6Core_VERSION VERSION_LESS "6.12.0")
+    set(ALICE_QT_WEBENGINE_SOURCE_URL "https://download.qt.io/official_releases/qt/${ALICE_QT_VERSION_MAJOR}.${ALICE_QT_VERSION_MINOR}/${ALICE_QT_VERSION}/submodules/qtwebengine-everywhere-src-${ALICE_QT_VERSION}.tar.xz")
+else()
+    set(ALICE_QT_WEBENGINE_SOURCE_URL "https://download.qt.io/official_releases/qtwebengine/${ALICE_QT_WEBENGINE_VERSION_MAJOR}.${ALICE_QT_WEBENGINE_VERSION_MINOR}/${ALICE_QT_WEBENGINE_VERSION}/src/qtwebengine-everywhere-src-${ALICE_QT_WEBENGINE_VERSION}.tar.xz")
+endif()
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_NOTICES.md"
+    @ONLY
+)
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/QtWebEngineProcess-SOURCE-OFFER.txt.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/QtWebEngineProcess-SOURCE-OFFER.txt"
+    @ONLY
+)
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateSha256Manifest.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/GenerateSha256Manifest.cmake"
+    @ONLY
+)
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+    "${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_NOTICES.md"
+    "${CMAKE_CURRENT_BINARY_DIR}/QtWebEngineProcess-SOURCE-OFFER.txt"
+    DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/LICENSES/"
+    DESTINATION ${CMAKE_INSTALL_BINDIR}/licenses
+)
+get_filename_component(ALICE_QT_PREFIX "${Qt6Core_DIR}/../../.." ABSOLUTE)
+if(EXISTS "${ALICE_QT_PREFIX}/sbom")
+    install(DIRECTORY "${ALICE_QT_PREFIX}/sbom/"
+        DESTINATION ${CMAKE_INSTALL_BINDIR}/licenses/sbom
+        FILES_MATCHING
+            PATTERN "qtbase-${ALICE_QT_VERSION}*"
+            PATTERN "qtdeclarative-${ALICE_QT_VERSION}*"
+            PATTERN "qtpositioning-${ALICE_QT_VERSION}*"
+            PATTERN "qtsvg-${ALICE_QT_VERSION}*"
+            PATTERN "qttranslations-${ALICE_QT_VERSION}*"
+            PATTERN "qtwebchannel-${ALICE_QT_VERSION}*"
+            PATTERN "qtwebengine-${ALICE_QT_WEBENGINE_VERSION}*"
+            PATTERN "qtwebengine-chromium-*-${ALICE_QT_WEBENGINE_VERSION}*"
+    )
+else()
+    message(WARNING "Qt SBOM directory not found at ${ALICE_QT_PREFIX}/sbom; packaged third-party inventory will rely on the versioned Qt WebEngine notices and source archive links.")
+endif()
+
 # ── Sub-projects ──────────────────────────────────────────────────────────────
 add_subdirectory(AliceLoader)   # Qt6 logon helper — placed in shell:startup via .lnk
 add_subdirectory(AliceService)  # Win32 service — listens on pipe, launches Alice.exe
+
+install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/GenerateSha256Manifest.cmake")

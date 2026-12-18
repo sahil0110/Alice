@@ -1,0 +1,16 @@
+set(_alice_release_root "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@CMAKE_INSTALL_BINDIR@")
+if(NOT IS_DIRECTORY "${_alice_release_root}")
+    message(FATAL_ERROR "Release output directory does not exist: ${_alice_release_root}")
+endif()
+
+set(_alice_manifest "${_alice_release_root}/SHA256SUMS.txt")
+file(WRITE "${_alice_manifest}" "")
+file(GLOB_RECURSE _alice_files LIST_DIRECTORIES FALSE
+    RELATIVE "${_alice_release_root}" "${_alice_release_root}/*")
+list(SORT _alice_files)
+foreach(_alice_relative IN LISTS _alice_files)
+    if(NOT _alice_relative STREQUAL "SHA256SUMS.txt")
+        file(SHA256 "${_alice_release_root}/${_alice_relative}" _alice_hash)
+        file(APPEND "${_alice_manifest}" "${_alice_hash}  ${_alice_relative}\n")
+    endif()
+endforeach()
